@@ -93,6 +93,9 @@ class RLWalk:
         self.last_commands = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
         self.paused = self.duck_config.start_paused
+        # IMU 異常（is_healthy() が False）の間は直前の目標関節角を保持する
+        self.imu_holding = False
+        self.imu_hold_start = 0.0
 
         self.command_freq = 20  # hz
         if self.commands:
@@ -249,6 +252,27 @@ class RLWalk:
                 if self.paused:
                     time.sleep(0.1)
                     continue
+
+                if not self.imu.is_healthy():
+                    # 古い IMU 値で方策を回すと誤った行動を出すため、新しい行動は出さず
+                    # 直前に送った目標関節角（self.motor_targets）を送り続ける（トルクは ON のまま）。
+                    # 方策の履歴・歩行位相は進めないので、復帰後は保持前の続きから再開する。
+                    if not self.imu_holding:
+                        self.imu_holding = True
+                        self.imu_hold_start = t
+                        print("[IMU] unhealthy -> HOLD last pose")
+                    self.hwi.set_position_all(
+                        make_action_dict(
+                            self.motor_targets, list(self.hwi.joints.keys())
+                        )
+                    )
+                    time.sleep(max(0, 1 / self.control_freq - (time.time() - t)))
+                    continue
+                if self.imu_holding:
+                    self.imu_holding = False
+                    print(
+                        f"[IMU] healthy again -> RESUME after {t - self.imu_hold_start:.1f}s"
+                    )
 
                 obs = self.get_obs()
                 if obs is None:
