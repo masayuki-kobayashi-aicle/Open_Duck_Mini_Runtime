@@ -69,6 +69,11 @@ class HWI:
         }
 
         self.joints_offsets = self.duck_config.joints_offset
+        # この実機は右脚の膝と足首だけ回転方向が公式と逆。股ピッチと左脚は公式のまま（2026-11-30 実機の保持試験 5 回の観察と、股の可動範囲の端（約±12°）の証拠に、64 通りの符号を当てはめて決定）
+        self.joint_signs = {
+            n: -1.0
+            for n in ("right_knee", "right_ankle")
+        }
 
         self.kps = np.ones(len(self.joints)) * 32  # default kp
         self.kds = np.ones(len(self.joints)) * 0  # default kd
@@ -108,7 +113,7 @@ class HWI:
         pos is in radians
         """
         id = self.joints[joint_name]
-        pos = pos + self.joints_offsets[joint_name]
+        pos = self.joint_signs.get(joint_name, 1.0) * pos + self.joints_offsets[joint_name]
         self.io.write_goal_position([id], [pos])
 
     def set_position_all(self, joints_positions):
@@ -117,7 +122,7 @@ class HWI:
         Warning: expects radians
         """
         ids_positions = {
-            self.joints[joint]: position + self.joints_offsets[joint]
+            self.joints[joint]: self.joint_signs.get(joint, 1.0) * position + self.joints_offsets[joint]
             for joint, position in joints_positions.items()
         }
 
@@ -139,7 +144,7 @@ class HWI:
             return None
 
         present_positions = [
-            pos - self.joints_offsets[joint]
+            self.joint_signs.get(joint, 1.0) * (pos - self.joints_offsets[joint])
             for joint, pos in zip(self.joints.keys(), present_positions)
             if joint not in ignore
         ]
@@ -158,7 +163,7 @@ class HWI:
             return None
 
         present_velocities = [
-            vel
+            self.joint_signs.get(joint, 1.0) * vel
             for joint, vel in zip(self.joints.keys(), present_velocities)
             if joint not in ignore
         ]
