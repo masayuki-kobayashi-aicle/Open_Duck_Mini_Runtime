@@ -4,30 +4,130 @@ import numpy as np
 import rustypot
 from mini_bdx_runtime.duck_config import DuckConfig
 
+HEAD_SERVO_IDS = frozenset({30, 31, 32, 33})
+
+
+class DualBusFeetechIO:
+    """Routes Feetech bus calls across legs (USB) and neck/head (UART) ports."""
+
+    def __init__(
+        self,
+        leg_port: str = "/dev/ttyACM0",
+        head_port: str = "/dev/serial0",
+        baudrate: int = 1000000,
+    ):
+        self.leg_port = leg_port
+        self.head_port = head_port
+        self.io_legs = rustypot.feetech(leg_port, baudrate)
+        if head_port and head_port != leg_port:
+            self.io_head = rustypot.feetech(head_port, baudrate)
+        else:
+            self.io_head = self.io_legs
+
+    def _split_ids(self, ids):
+        leg_ids = [int(i) for i in ids if int(i) not in HEAD_SERVO_IDS]
+        head_ids = [int(i) for i in ids if int(i) in HEAD_SERVO_IDS]
+        return leg_ids, head_ids
+
+    def _split_pairs(self, ids, values):
+        leg_ids, leg_vals = [], []
+        head_ids, head_vals = [], []
+        for i, v in zip(ids, values):
+            sid = int(i)
+            val = float(v) if isinstance(v, (np.floating, float)) else int(v)
+            if sid in HEAD_SERVO_IDS:
+                head_ids.append(sid)
+                head_vals.append(val)
+            else:
+                leg_ids.append(sid)
+                leg_vals.append(val)
+        return leg_ids, leg_vals, head_ids, head_vals
+
+    def _call_ids(self, method_name: str, ids):
+        leg_ids, head_ids = self._split_ids(ids)
+        if leg_ids:
+            getattr(self.io_legs, method_name)(leg_ids)
+        if head_ids:
+            getattr(self.io_head, method_name)(head_ids)
+
+    def _call_pairs(self, method_name: str, ids, values):
+        leg_ids, leg_vals, head_ids, head_vals = self._split_pairs(ids, values)
+        if leg_ids:
+            getattr(self.io_legs, method_name)(leg_ids, leg_vals)
+        if head_ids:
+            getattr(self.io_head, method_name)(head_ids, head_vals)
+
+    def _read_ordered(self, method_name: str, ids):
+        int_ids = [int(i) for i in ids]
+        leg_ids, head_ids = self._split_ids(int_ids)
+        results = {}
+        if leg_ids:
+            vals = getattr(self.io_legs, method_name)(leg_ids)
+            for sid, val in zip(leg_ids, vals):
+                results[sid] = val
+        if head_ids:
+            vals = getattr(self.io_head, method_name)(head_ids)
+            for sid, val in zip(head_ids, vals):
+                results[sid] = val
+        return [results[sid] for sid in int_ids]
+
+    def set_kps(self, ids, kps):
+        self._call_pairs("set_kps", ids, kps)
+
+    def set_kds(self, ids, kds):
+        self._call_pairs("set_kds", ids, kds)
+
+    def set_goal_time(self, ids, times):
+        self._call_pairs("set_goal_time", ids, times)
+
+    def set_mode(self, ids, modes):
+        self._call_pairs("set_mode", ids, modes)
+
+    def write_goal_position(self, ids, positions):
+        self._call_pairs("write_goal_position", ids, positions)
+
+    def enable_torque(self, ids):
+        self._call_ids("enable_torque", ids)
+
+    def disable_torque(self, ids):
+        self._call_ids("disable_torque", ids)
+
+    def read_present_position(self, ids):
+        return self._read_ordered("read_present_position", ids)
+
+    def read_present_velocity(self, ids):
+        return self._read_ordered("read_present_velocity", ids)
+
 
 class HWI:
-    def __init__(self, duck_config: DuckConfig, usb_port: str = "/dev/ttyACM0"):
+    def __init__(
+        self,
+        duck_config: DuckConfig,
+        usb_port: str = "/dev/ttyACM0",
+        head_port: str = "/dev/serial0",
+    ):
 
         self.duck_config = duck_config
 
-        # Order matters here
+        # Order matters here (matches ONNX policy observation/action order).
+        # Hardware IDs verified 2026-11-28: all 3 chains are reversed vs official.
         self.joints = {
-            "left_hip_yaw": 20,
-            "left_hip_roll": 21,
+            "left_hip_yaw": 24,
+            "left_hip_roll": 23,
             "left_hip_pitch": 22,
-            "left_knee": 23,
-            "left_ankle": 24,
-            "neck_pitch": 30,
-            "head_pitch": 31,
-            "head_yaw": 32,
-            "head_roll": 33,
+            "left_knee": 21,
+            "left_ankle": 20,
+            "neck_pitch": 33,
+            "head_pitch": 32,
+            "head_yaw": 31,
+            "head_roll": 30,
             # "left_antenna": None,
             # "right_antenna": None,
-            "right_hip_yaw": 10,
-            "right_hip_roll": 11,
+            "right_hip_yaw": 14,
+            "right_hip_roll": 13,
             "right_hip_pitch": 12,
-            "right_knee": 13,
-            "right_ankle": 14,
+            "right_knee": 11,
+            "right_ankle": 10,
         }
 
         self.zero_pos = {
@@ -79,7 +179,7 @@ class HWI:
         self.kds = np.ones(len(self.joints)) * 0  # default kd
         self.low_torque_kps = np.ones(len(self.joints)) * 2
 
-        self.io = rustypot.feetech(usb_port, 1000000)
+        self.io = DualBusFeetechIO(usb_port, head_port, 1000000)
 
     def set_kps(self, kps):
         self.kps = kps
@@ -127,7 +227,7 @@ class HWI:
         }
 
         self.io.write_goal_position(
-            list(self.joints.values()), list(ids_positions.values())
+            list(ids_positions.keys()), list(ids_positions.values())
         )
 
     def get_present_positions(self, ignore=[]):
