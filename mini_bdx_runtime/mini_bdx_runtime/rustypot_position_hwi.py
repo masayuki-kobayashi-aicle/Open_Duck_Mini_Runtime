@@ -13,9 +13,11 @@ class DualBusFeetechIO:
     def __init__(
         self,
         leg_port: str = "/dev/ttyACM0",
-        head_port: str = "/dev/serial0",
+        head_port: "str | None" = None,
         baudrate: int = 1000000,
     ):
+        # head_port が None または leg_port と同じなら、単一バス（公式 v2 と同じ。14 台が 1 枚の基板）。
+        # 首・頭だけ別基板（GPIO UART）の旧配線は、head_port="/dev/serial0" を渡す。
         self.leg_port = leg_port
         self.head_port = head_port
         self.io_legs = rustypot.feetech(leg_port, baudrate)
@@ -104,7 +106,7 @@ class HWI:
         self,
         duck_config: DuckConfig,
         usb_port: str = "/dev/ttyACM0",
-        head_port: str = "/dev/serial0",
+        head_port: "str | None" = None,
     ):
 
         self.duck_config = duck_config

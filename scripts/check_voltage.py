@@ -1,7 +1,15 @@
 from pypot.feetech import FeetechSTS3215IO
 
 io_legs = FeetechSTS3215IO("/dev/ttyACM0", baudrate=1000000, use_sync_read=True)
-io_head = FeetechSTS3215IO("/dev/serial0", baudrate=1000000, use_sync_read=True)
+# 既定は単一バス（首・頭も /dev/ttyACM0）。旧配線は OPENDUCK_HEAD_PORT=/dev/serial0 を指定する。
+import os
+
+HEAD_PORT = os.environ.get("OPENDUCK_HEAD_PORT", "/dev/ttyACM0")
+io_head = (
+    io_legs
+    if HEAD_PORT == "/dev/ttyACM0"
+    else FeetechSTS3215IO(HEAD_PORT, baudrate=1000000, use_sync_read=True)
+)
 
 joints = {
     "left_hip_yaw": 24,
